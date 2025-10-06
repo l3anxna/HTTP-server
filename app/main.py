@@ -1,8 +1,13 @@
 import socket
 import re
 import threading
+import argparse
+import os
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--directory", dest="directory", required=True)
+    args = parser.parse_args()
 
     server_socket = socket.create_server(("localhost", 4221), reuse_port=True)
     while True:
@@ -26,11 +31,23 @@ def main():
                 match = re.match(r"GET /echo/([^ ]*) HTTP/1.1", request)
                 body = match.group(1)
                 response = f"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {len(body)}\r\n\r\n{body}"
+            elif re.match(r"GET /files/([^ ]*) HTTP/1.1", request):
+                match = re.match(r"GET /files/([^ ]*) HTTP/1.1", request)
+                filename = match.group(1)
+                filepath = os.path.join(args.directory, filename)
+                try:
+                    with open(filepath, 'rb') as f:
+                        body = f.read()
+                    response = f"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {len(body)}\r\n\r\n".encode() + body
+                except FileNotFoundError:
+                    response = "HTTP/1.1 404 Not Found\r\n\r\n".encode()
+                except:
+                    response = "HTTP/1.1 500 Internal Server Error\r\n\r\n".encode()
             elif request.startswith("GET / HTTP/1.1"):
-                response = "HTTP/1.1 200 OK\r\n\r\n"
+                response = "HTTP/1.1 200 OK\r\n\r\n".encode()
             else:
-                response = "HTTP/1.1 404 Not Found\r\n\r\n"
-            client_socket.sendall(response.encode())
+                response = "HTTP/1.1 404 Not Found\r\n\r\n".encode()
+            client_socket.sendall(response)
             client_socket.close()
         
         client_thread = threading.Thread(target=handle_client, args=(client_socket,))
