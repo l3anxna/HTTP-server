@@ -14,7 +14,14 @@ def main():
         client_socket, client_address = server_socket.accept()
 
         def handle_client(client_socket):
+            def extract_path(request):
+                try:
+                    return request.split(" ")[1]
+                except IndexError:
+                    return None
+
             request = client_socket.recv(1024).decode()
+            path = extract_path(request)
 
             if request.startswith("GET /user-agent HTTP/1.1"):
                 user_agent = None
@@ -24,13 +31,13 @@ def main():
                         break
                 if user_agent:
                     body = user_agent
-                    response = f"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {len(body)}\r\n\r\n{body}"
+                    response = f"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {len(body)}\r\n\r\n{body}".encode()
                 else:
-                    response = "HTTP/1.1 400 Bad Request\r\n\r\n"
+                    response = "HTTP/1.1 400 Bad Request\r\n\r\n".encode()
             elif re.match(r"GET /echo/([^ ]*) HTTP/1.1", request):
                 match = re.match(r"GET /echo/([^ ]*) HTTP/1.1", request)
                 body = match.group(1)
-                response = f"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {len(body)}\r\n\r\n{body}"
+                response = f"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {len(body)}\r\n\r\n{body}".encode()
             elif re.match(r"GET /files/([^ ]*) HTTP/1.1", request):
                 match = re.match(r"GET /files/([^ ]*) HTTP/1.1", request)
                 filename = match.group(1)
@@ -41,7 +48,8 @@ def main():
                     response = f"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {len(body)}\r\n\r\n".encode() + body
                 except FileNotFoundError:
                     response = "HTTP/1.1 404 Not Found\r\n\r\n".encode()
-                except:
+                except Exception as e:
+                    print(f"Error reading file: {e}")
                     response = "HTTP/1.1 500 Internal Server Error\r\n\r\n".encode()
             elif request.startswith("GET / HTTP/1.1"):
                 response = "HTTP/1.1 200 OK\r\n\r\n".encode()
