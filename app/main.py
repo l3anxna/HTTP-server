@@ -16,14 +16,35 @@ def main():
         client_socket, client_address = server_socket.accept()
 
         def handle_client(client_socket):
-            request = client_socket.recv(1024).decode()
-            if not request:
+            data = b""
+            while True:
+                chunk = client_socket.recv(1024)
+                if not chunk:
+                    break
+                data += chunk
+                if b"\r\n\r\n" in data:
+                    try:
+                        headers_part = data.split(b"\r\n\r\n", 1)[0].decode()
+                        content_length = 0
+                        for line in headers_part.split("\r\n"):
+                            if line.lower().startswith("content-length:"):
+                                content_length = int(line.split(":")[1].strip())
+                                break
+                        if len(data.split(b"\r\n\r\n", 1)[1]) >= content_length:
+                            break
+                    except:
+                        break
+
+            if not data:
                 client_socket.close()
                 return
 
-            if request.startswith("GET /user-agent HTTP/1.1"):
+            request_text = data.decode(errors="ignore")
+            request_line = request_text.split("\r\n")[0]
+
+            if request_line.startswith("GET /user-agent HTTP/1.1"):
                 user_agent = ""
-                for line in request.splitlines():
+                for line in request_text.splitlines():
                     if line.lower().startswith("user-agent:"):
                         user_agent = line.split(":", 1)[1].strip()
                         break
@@ -35,8 +56,8 @@ def main():
                     f"{body}"
                 ).encode()
 
-            elif re.match(r"GET /echo/([^ ]*) HTTP/1.1", request):
-                match = re.match(r"GET /echo/([^ ]*) HTTP/1.1", request)
+            elif re.match(r"GET /echo/([^ ]*) HTTP/1.1", request_line):
+                match = re.match(r"GET /echo/([^ ]*) HTTP/1.1", request_line)
                 body = match.group(1)
                 response = (
                     f"HTTP/1.1 200 OK\r\n"
@@ -45,8 +66,8 @@ def main():
                     f"{body}"
                 ).encode()
 
-            elif re.match(r"GET /files/([^ ]*) HTTP/1.1", request):
-                match = re.match(r"GET /files/([^ ]*) HTTP/1.1", request)
+            elif re.match(r"GET /files/([^ ]*) HTTP/1.1", request_line):
+                match = re.match(r"GET /files/([^ ]*) HTTP/1.1", request_line)
                 filename = match.group(1)
                 filepath = os.path.join(args.directory, filename)
 
@@ -62,7 +83,27 @@ def main():
                 else:
                     response = b"HTTP/1.1 404 Not Found\r\n\r\n"
 
-            elif request.startswith("GET / HTTP/1.1"):
+            elif re.match(r"POST /files/([^ ]*) HTTP/1.1", request_line):
+                match = re.match(r"POST /files/([^ ]*) HTTP/1.1", request_line)
+                filename = match.group(1)
+                filepath = os.path.join(args.directory, filename)
+
+                headers, body = data.split(b"\r\n\r\n", 1)
+                content_length = 0
+                for line in headers.decode().split("\r\n"):
+                    if line.lower().startswith("content-length:"):
+                        content_length = int(line.split(":")[1].strip())
+                        break
+
+                while len(body) < content_length:
+                    body += client_socket.recv(1024)
+
+                with open(filepath, "wb") as f:
+                    f.write(body[:content_length])
+
+                response = b"HTTP/1.1 201 Created\r\n\r\n"
+
+            elif request_line.startswith("GET / HTTP/1.1"):
                 response = b"HTTP/1.1 200 OK\r\n\r\n"
 
             else:
@@ -71,8 +112,7 @@ def main():
             client_socket.sendall(response)
             client_socket.close()
 
-        client_thread = threading.Thread(target=handle_client, args=(client_socket,))
-        client_thread.start()
+        threading.Thread(target=handle_client, args=(client_socket,)).start()
 
 
 if __name__ == "__main__":
