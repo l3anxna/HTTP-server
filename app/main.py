@@ -1,4 +1,4 @@
-import socket, threading, sys, os
+import socket, threading, sys, os, gzip
 
 
 def handle_client(client_socket, files_dir):
@@ -16,18 +16,23 @@ def handle_client(client_socket, files_dir):
                 accept_gzip = True
                 break
 
-        def send_response(status, body="", content_type="text/plain", extra_headers=""):
+        def send_response(status, body="", content_type="text/plain"):
             body_bytes = body.encode()
+            if accept_gzip:
+                body_bytes = gzip.compress(body_bytes)
+                encoding_header = "Content-Encoding: gzip"
+            else:
+                encoding_header = ""
+
             headers = [
                 f"HTTP/1.1 {status}",
                 f"Content-Type: {content_type}",
                 f"Content-Length: {len(body_bytes)}",
             ]
-            if accept_gzip:
-                headers.append("Content-Encoding: gzip")
-            if extra_headers:
-                headers.append(extra_headers)
+            if encoding_header:
+                headers.append(encoding_header)
             headers.append("\r\n")
+
             header_data = "\r\n".join(headers).encode()
             client_socket.sendall(header_data + body_bytes)
 
@@ -60,6 +65,8 @@ def handle_client(client_socket, files_dir):
                     ]
                     if accept_gzip:
                         headers.append("Content-Encoding: gzip")
+                        content = gzip.compress(content)
+                        headers[2] = f"Content-Length: {len(content)}"
                     headers.append("\r\n")
                     client_socket.sendall("\r\n".join(headers).encode() + content)
                 else:
