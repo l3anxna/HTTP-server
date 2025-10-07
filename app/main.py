@@ -7,7 +7,7 @@ import os
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--directory", dest="directory", required=True)
+    parser.add_argument("--directory", dest="directory", default="/tmp")
     args = parser.parse_args()
 
     server_socket = socket.create_server(("localhost", 4221), reuse_port=True)
@@ -22,7 +22,6 @@ def main():
                 return
 
             if request.startswith("GET /user-agent HTTP/1.1"):
-                # extract user-agent
                 user_agent = ""
                 for line in request.splitlines():
                     if line.lower().startswith("user-agent:"):
