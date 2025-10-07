@@ -1,118 +1,99 @@
-import socket
-import re
-import threading
-import argparse
-import os
+import socket, threading, sys, os
+
+
+def handle_client(client_socket, files_dir):
+    with client_socket:
+        data = client_socket.recv(1024)
+        if not data:
+            return
+
+        lines = data.decode(errors="ignore").split("\r\n")
+        method, path, *_ = lines[0].split()
+
+        accept_gzip = False
+        for h in lines[1:]:
+            if h.lower().startswith("accept-encoding:") and "gzip" in h:
+                accept_gzip = True
+                break
+
+        def send_response(status, body="", content_type="text/plain", extra_headers=""):
+            body_bytes = body.encode()
+            headers = [
+                f"HTTP/1.1 {status}",
+                f"Content-Type: {content_type}",
+                f"Content-Length: {len(body_bytes)}",
+            ]
+            if accept_gzip:
+                headers.append("Content-Encoding: gzip")
+            if extra_headers:
+                headers.append(extra_headers)
+            headers.append("\r\n")
+            header_data = "\r\n".join(headers).encode()
+            client_socket.sendall(header_data + body_bytes)
+
+        if method == "GET":
+            if path == "/":
+                client_socket.sendall(b"HTTP/1.1 200 OK\r\n\r\n")
+
+            elif path.startswith("/echo/"):
+                msg = path[len("/echo/") :]
+                send_response("200 OK", msg)
+
+            elif path == "/user-agent":
+                agent = ""
+                for h in lines[1:]:
+                    if h.lower().startswith("user-agent:"):
+                        agent = h.split(":", 1)[1].strip()
+                        break
+                send_response("200 OK", agent)
+
+            elif path.startswith("/files/"):
+                fname = path[len("/files/") :]
+                fpath = os.path.join(files_dir, fname)
+                if os.path.isfile(fpath):
+                    with open(fpath, "rb") as f:
+                        content = f.read()
+                    headers = [
+                        "HTTP/1.1 200 OK",
+                        "Content-Type: application/octet-stream",
+                        f"Content-Length: {len(content)}",
+                    ]
+                    if accept_gzip:
+                        headers.append("Content-Encoding: gzip")
+                    headers.append("\r\n")
+                    client_socket.sendall("\r\n".join(headers).encode() + content)
+                else:
+                    client_socket.sendall(b"HTTP/1.1 404 Not Found\r\n\r\n")
+            else:
+                client_socket.sendall(b"HTTP/1.1 404 Not Found\r\n\r\n")
+
+        elif method == "POST" and path.startswith("/files/"):
+            fname = path[len("/files/") :]
+            fpath = os.path.join(files_dir, fname)
+            content_length = 0
+            for h in lines:
+                if h.lower().startswith("content-length:"):
+                    content_length = int(h.split(":")[1].strip())
+                    break
+            body = data.decode(errors="ignore").split("\r\n\r\n", 1)[1][:content_length]
+            with open(fpath, "w") as f:
+                f.write(body)
+            client_socket.sendall(b"HTTP/1.1 201 Created\r\n\r\n")
 
 
 def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--directory", dest="directory", default="/tmp")
-    args = parser.parse_args()
+    files_dir = (
+        sys.argv[2] if len(sys.argv) > 2 and sys.argv[1] == "--directory" else "/tmp"
+    )
+    if not os.path.isdir(files_dir):
+        os.makedirs(files_dir)
 
-    server_socket = socket.create_server(("localhost", 4221), reuse_port=True)
+    server = socket.create_server(("localhost", 4221))
+    print("Server running on localhost:4221")
 
     while True:
-        client_socket, client_address = server_socket.accept()
-
-        def handle_client(client_socket):
-            data = b""
-            while True:
-                chunk = client_socket.recv(1024)
-                if not chunk:
-                    break
-                data += chunk
-                if b"\r\n\r\n" in data:
-                    try:
-                        headers_part = data.split(b"\r\n\r\n", 1)[0].decode()
-                        content_length = 0
-                        for line in headers_part.split("\r\n"):
-                            if line.lower().startswith("content-length:"):
-                                content_length = int(line.split(":")[1].strip())
-                                break
-                        if len(data.split(b"\r\n\r\n", 1)[1]) >= content_length:
-                            break
-                    except:
-                        break
-
-            if not data:
-                client_socket.close()
-                return
-
-            request_text = data.decode(errors="ignore")
-            request_line = request_text.split("\r\n")[0]
-
-            if request_line.startswith("GET /user-agent HTTP/1.1"):
-                user_agent = ""
-                for line in request_text.splitlines():
-                    if line.lower().startswith("user-agent:"):
-                        user_agent = line.split(":", 1)[1].strip()
-                        break
-                body = user_agent
-                response = (
-                    f"HTTP/1.1 200 OK\r\n"
-                    f"Content-Type: text/plain\r\n"
-                    f"Content-Length: {len(body)}\r\n\r\n"
-                    f"{body}"
-                ).encode()
-
-            elif re.match(r"GET /echo/([^ ]*) HTTP/1.1", request_line):
-                match = re.match(r"GET /echo/([^ ]*) HTTP/1.1", request_line)
-                body = match.group(1)
-                response = (
-                    f"HTTP/1.1 200 OK\r\n"
-                    f"Content-Type: text/plain\r\n"
-                    f"Content-Length: {len(body)}\r\n\r\n"
-                    f"{body}"
-                ).encode()
-
-            elif re.match(r"GET /files/([^ ]*) HTTP/1.1", request_line):
-                match = re.match(r"GET /files/([^ ]*) HTTP/1.1", request_line)
-                filename = match.group(1)
-                filepath = os.path.join(args.directory, filename)
-
-                if os.path.isfile(filepath):
-                    with open(filepath, "rb") as f:
-                        body = f.read()
-                    header = (
-                        f"HTTP/1.1 200 OK\r\n"
-                        f"Content-Type: application/octet-stream\r\n"
-                        f"Content-Length: {len(body)}\r\n\r\n"
-                    )
-                    response = header.encode() + body
-                else:
-                    response = b"HTTP/1.1 404 Not Found\r\n\r\n"
-
-            elif re.match(r"POST /files/([^ ]*) HTTP/1.1", request_line):
-                match = re.match(r"POST /files/([^ ]*) HTTP/1.1", request_line)
-                filename = match.group(1)
-                filepath = os.path.join(args.directory, filename)
-
-                headers, body = data.split(b"\r\n\r\n", 1)
-                content_length = 0
-                for line in headers.decode().split("\r\n"):
-                    if line.lower().startswith("content-length:"):
-                        content_length = int(line.split(":")[1].strip())
-                        break
-
-                while len(body) < content_length:
-                    body += client_socket.recv(1024)
-
-                with open(filepath, "wb") as f:
-                    f.write(body[:content_length])
-
-                response = b"HTTP/1.1 201 Created\r\n\r\n"
-
-            elif request_line.startswith("GET / HTTP/1.1"):
-                response = b"HTTP/1.1 200 OK\r\n\r\n"
-
-            else:
-                response = b"HTTP/1.1 404 Not Found\r\n\r\n"
-
-            client_socket.sendall(response)
-            client_socket.close()
-
-        threading.Thread(target=handle_client, args=(client_socket,)).start()
+        client, _ = server.accept()
+        threading.Thread(target=handle_client, args=(client, files_dir)).start()
 
 
 if __name__ == "__main__":
